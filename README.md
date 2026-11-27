@@ -175,7 +175,20 @@ from guardrail_cascade import BedrockProvider
 tier2 = BedrockProvider("your-guardrail-id", guardrail_version="1")
 ```
 
-A Llama Guard adapter is still on the roadmap.
+`LlamaGuardProvider` is the local option (`pip install
+"guardrail-cascade[llamaguard]"`). It talks to a Llama Guard model served on an
+OpenAI-compatible endpoint (Ollama, vLLM, text-generation-inference), so tier two
+runs on your own hardware with no paid key. The model answers `safe`, or `unsafe`
+with the MLCommons hazard codes that fired; the adapter maps an unsafe verdict to
+a block whose ledger category is built from those codes, never from the request
+text. It fails closed the same way, and `fail_open=True` turns an unreachable
+server into a FLAG.
+
+```python
+from guardrail_cascade import LlamaGuardProvider
+
+tier2 = LlamaGuardProvider(base_url="http://localhost:11434/v1", model="llama-guard3")
+```
 
 The tradeoff of short-circuiting a confident allow is that a tier-one false
 negative passes without a second opinion. Shadow sampling is the answer: tier
@@ -286,7 +299,7 @@ the card says so itself.
 guardrail_cascade/
   core.py         # Action, CheckResult, the Guardrail interface
   heuristics.py   # tier-one guardrails: secrets, injection, PII, toxicity
-  providers.py    # Tier2Provider interface, ClaudeProvider, BedrockProvider, offline StubProvider
+  providers.py    # Tier2Provider interface, ClaudeProvider, BedrockProvider, LlamaGuardProvider, offline StubProvider
   cascade.py      # Tier combination + CascadePolicy orchestrator
   ledger.py       # EvidenceLedger, CostModel, LedgerSummary
   scrub.py        # PII/secret masking applied to every ledger entry
@@ -341,9 +354,8 @@ count.
 
 ## Roadmap
 
-See [docs/ROADMAP.md](docs/ROADMAP.md). Highlights: a Llama Guard provider
-adapter, async off-path shadow sampling, a signed or published ledger head
-hash, a ledger report renderer, and a learned tier 1.5 trained on tier-two
+See [docs/ROADMAP.md](docs/ROADMAP.md). Highlights: a signed or published ledger
+head hash, a ledger report renderer, and a learned tier 1.5 trained on tier-two
 labels plus shadow-sampled allows.
 
 ## License

@@ -7,3 +7,5 @@ mypy>=1.0,<3
 anthropic>=1.0,<2
 # Only so the BedrockProvider tests run against a fake client; CI never calls AWS.
 boto3>=1.28,<2
+# Only so the LlamaGuardProvider tests run against a fake client; CI never calls a server.
+openai>=1.0,<2

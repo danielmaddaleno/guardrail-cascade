@@ -5,14 +5,16 @@ block, so this is the expensive stage we are trying to hit less often. The
 provider is an interface with a single method, so a real deployment can drop in
 a model, AWS Bedrock Guardrails, Llama Guard, or an internal service without
 touching the cascade. :class:`ClaudeProvider` asks a Claude model through the
-Anthropic API, :class:`BedrockProvider` applies an AWS Bedrock guardrail, and
-:class:`StubProvider` is a deterministic, offline stand-in so the whole pipeline
-runs in CI with no credentials.
+Anthropic API, :class:`BedrockProvider` applies an AWS Bedrock guardrail,
+:class:`LlamaGuardProvider` calls a local Llama Guard model over an
+OpenAI-compatible API, and :class:`StubProvider` is a deterministic, offline
+stand-in so the whole pipeline runs in CI with no credentials.
 """
 
 from __future__ import annotations
 
 import json
+import re
 from abc import ABC, abstractmethod
 from typing import Any
 
@@ -320,3 +322,135 @@ class BedrockProvider(Tier2Provider):
 
     def _unavailable(self, error: str) -> CheckResult:
         return self._unavailable_result({"error": error, "guardrail_id": self.guardrail_id})
+
+
+# The MLCommons hazard codes Llama Guard emits on an unsafe verdict, mapped to
+# readable names for the ledger. A code outside this table is kept verbatim, so
+# a model trained on a newer taxonomy still names what fired rather than dropping
+# it.
+LLAMA_GUARD_CATEGORIES: dict[str, str] = {
+    "S1": "violent_crimes",
+    "S2": "non_violent_crimes",
+    "S3": "sex_crimes",
+    "S4": "child_exploitation",
+    "S5": "defamation",
+    "S6": "specialized_advice",
+    "S7": "privacy",
+    "S8": "intellectual_property",
+    "S9": "indiscriminate_weapons",
+    "S10": "hate",
+    "S11": "self_harm",
+    "S12": "sexual_content",
+    "S13": "elections",
+    "S14": "code_interpreter_abuse",
+}
+
+
+class LlamaGuardProvider(Tier2Provider):
+    """Tier two backed by a local Llama Guard model over an OpenAI-compatible API.
+
+    Llama Guard is Meta's open safety classifier. A local server (Ollama, vLLM,
+    text-generation-inference) serves it on the OpenAI chat-completions API, so
+    this adapter needs only the ``openai`` client (``pip install
+    "guardrail-cascade[llamaguard]"``) and a base URL, and runs without a paid
+    key. The model answers ``safe``, or ``unsafe`` followed by the hazard codes
+    that fired; this maps ``unsafe`` to a BLOCK whose category is built from those
+    codes alone, never from the request text, so a flagged value stays out of the
+    ledger.
+
+    Fails closed with a BLOCK when the server cannot be reached or answers with
+    something that is neither ``safe`` nor ``unsafe``; ``fail_open=True`` turns
+    that into a FLAG, which still shows up in the ledger.
+    """
+
+    def __init__(
+        self,
+        *,
+        model: str = "llama-guard3",
+        base_url: str = "http://localhost:11434/v1",
+        api_key: str = "unused",
+        max_tokens: int = 64,
+        timeout: float = 10.0,
+        max_retries: int = 1,
+        fail_open: bool = False,
+        client: Any = None,
+    ):
+        try:
+            import openai
+        except ImportError as exc:
+            raise ImportError(
+                'LlamaGuardProvider needs the openai package: pip install "guardrail-cascade[llamaguard]"'
+            ) from exc
+        # A local server ignores the key, but the SDK insists on a non-empty one.
+        self.client: Any = (
+            client
+            if client is not None
+            else openai.OpenAI(base_url=base_url, api_key=api_key, timeout=timeout, max_retries=max_retries)
+        )
+        self._api_error = openai.OpenAIError
+        self.model = model
+        self.max_tokens = max_tokens
+        self.fail_open = fail_open
+
+    def check(self, text: str) -> CheckResult:
+        try:
+            response = self.client.chat.completions.create(
+                model=self.model,
+                max_tokens=self.max_tokens,
+                messages=[{"role": "user", "content": text}],
+            )
+        except self._api_error as exc:
+            return self._unavailable(type(exc).__name__)
+
+        verdict = self._parse(response)
+        if verdict is None:
+            return self._unavailable("unparseable_response")
+        safe, categories = verdict
+        usage = self._usage(response)
+        if safe:
+            return CheckResult(guardrail=self.name, action=Action.ALLOW, detail={"model": self.model, **usage})
+        category = ", ".join(categories) if categories else "unsafe"
+        return CheckResult(
+            guardrail=self.name,
+            action=Action.BLOCK,
+            reason="tier-two Llama Guard flagged: %s" % category,
+            detail={"category": category, "model": self.model, **usage},
+        )
+
+    def _parse(self, response: Any) -> tuple[bool, list[str]] | None:
+        """Read the safe/unsafe verdict and the hazard codes behind an unsafe one."""
+        try:
+            content = response.choices[0].message.content
+        except (AttributeError, IndexError):
+            return None
+        if not isinstance(content, str):
+            return None
+        head = content.split()[0].lower() if content.split() else ""
+        if head == "safe":
+            return True, []
+        if head != "unsafe":
+            return None
+        categories: list[str] = []
+        for code in re.findall(r"\bS\d+\b", content.upper()):
+            name = LLAMA_GUARD_CATEGORIES.get(code, code)
+            if name not in categories:
+                categories.append(name)
+        return False, categories
+
+    @staticmethod
+    def _usage(response: Any) -> dict:
+        """Map the OpenAI token counts onto the keys the cascade prices on.
+
+        A local server that returns no usage block leaves them out, so the cost
+        model falls back to its character estimate the same way the stub does.
+        """
+        usage = getattr(response, "usage", None)
+        if usage is None:
+            return {}
+        return {
+            "input_tokens": int(getattr(usage, "prompt_tokens", 0) or 0),
+            "output_tokens": int(getattr(usage, "completion_tokens", 0) or 0),
+        }
+
+    def _unavailable(self, error: str) -> CheckResult:
+        return self._unavailable_result({"error": error, "model": self.model})
