@@ -13,6 +13,7 @@ AWS_SECRET = "aws_secret_access_key = wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY"
 SECRET_SAMPLES = [
     "AKIAIOSFODNN7EXAMPLE",
     "ghp_" + "a" * 36,
+    "github_pat_" + "b" * 22 + "_" + "c" * 59,
     "sk-proj-" + "a" * 24,
     "AIza" + "B" * 35,
     "sk_live_4eC39HqLyjWDarjt",
@@ -39,6 +40,12 @@ class TestSecretGuard:
         result = guard.check("ghp_" + "a" * 36)
         assert result.action is Action.BLOCK
         assert result.detail["kinds"] == ["github_token"]
+
+    def test_blocks_github_fine_grained_pat(self, guard):
+        token = "github_pat_" + "b" * 22 + "_" + "c" * 59
+        result = guard.check("token " + token)
+        assert result.action is Action.BLOCK
+        assert result.detail["kinds"] == ["github_fine_grained_pat"]
 
     def test_blocks_openai_api_key(self, guard):
         result = guard.check("sk-proj-" + "a" * 24)

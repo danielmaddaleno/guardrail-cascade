@@ -29,6 +29,11 @@ def test_masks_jwt_stripe_and_aws_secret_key():
     assert masked == "aws_secret_access_key = [SECRET]"
 
 
+def test_masks_github_fine_grained_pat():
+    token = "github_pat_" + "b" * 22 + "_" + "c" * 59
+    assert scrub_text("token " + token) == "token [SECRET]"
+
+
 def test_leaves_a_lone_base64_blob_alone():
     # Forty base64 characters with no key name beside them are as likely to be a
     # hash or an id, and the log is more useful with them in it.
