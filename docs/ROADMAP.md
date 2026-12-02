@@ -10,8 +10,10 @@ option, the candidate miner, the command-line interface (`check`,
 ledger grows, `lint`, `card`), and the governance layer: a typed policy schema
 loadable from JSON (YAML with the optional extra), a control catalog
 crosswalked to NIST AI RMF, ISO/IEC 42001 and the EU AI Act, a policy lint
-gate wired into this repo's own CI, and a system card generated from the
-policy plus the ledger. What follows is the order things get added.
+gate wired into this repo's own CI, a system card generated from the policy
+plus the ledger, and an HTML ledger report (`report --html`) rendering the
+summary and a cumulative cost-saved trend as one offline page. What follows is
+the order things get added.
 
 ## Near term
 
@@ -39,8 +41,6 @@ policy plus the ledger. What follows is the order things get added.
 
 ## Medium term
 
-- **Ledger report renderer.** Turn `summary()` into a small HTML report: block
-  rates per tier, cost saved over time, latency percentiles, shadow agreement.
 - **Learned tier 1.5.** A small, cheap classifier trained on tier-two labels
   plus shadow-sampled allows (to counter the selection bias documented in
   ARCHITECTURE.md), sitting between the heuristics and the paid tier.

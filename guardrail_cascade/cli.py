@@ -16,8 +16,10 @@ prints one decision per prompt, and can persist the evidence ledger to a JSON
 Lines file, extending the chain of one that is already there. With ``--policy``
 the cascade is built from a reviewed policy file instead of the built-in
 defaults. ``report`` loads a ledger file, verifies the hash chain, and prints
-the aggregate summary as a table, or as one JSON object with ``--json`` so the
-numbers feed a dashboard without being scraped back out of the table. ``lint``
+the aggregate summary as a table, as one JSON object with ``--json`` so the
+numbers feed a dashboard without being scraped back out of the table, or as a
+standalone HTML page with ``--html PATH`` for a report a review can open or
+attach. ``lint``
 is the CI gate: it exits
 1 when the policy is invalid or a required governance control is not satisfied,
 so a build fails the way it fails on a broken test. ``card`` renders the policy
@@ -45,6 +47,7 @@ from guardrail_cascade.cascade import Decision, Tier
 from guardrail_cascade.governance import CONTROL_CATALOG, lint_policy, system_card
 from guardrail_cascade.ledger import EvidenceLedger
 from guardrail_cascade.policy import PolicySpec
+from guardrail_cascade.report_html import html_report
 from guardrail_cascade.providers import ClaudeProvider, StubProvider, Tier2Provider
 
 
@@ -263,6 +266,18 @@ def _cmd_report(args: argparse.Namespace, stdin: TextIO, stdout: TextIO) -> int:
     except (OSError, json.JSONDecodeError) as exc:
         sys.stderr.write("report: could not read ledger %s: %s\n" % (args.ledger_file, exc))
         return 2
+    if args.html:
+        page = html_report(args.ledger_file, ledger)
+        try:
+            with open(args.html, "w", encoding="utf-8") as handle:
+                handle.write(page)
+        except OSError as exc:
+            sys.stderr.write("report: could not write HTML report %s: %s\n" % (args.html, exc))
+            return 2
+        stdout.write("Wrote HTML report to %s\n" % args.html)
+        # A report over a broken chain is still written (the page says so), but
+        # the exit code lets a pipeline refuse to publish it.
+        return 0 if ledger.verify() else 1
     rendered, ok = _format_report(args.ledger_file, ledger, args.json, args.shadow_window)
     stdout.write(rendered)
     return 0 if ok else 1
@@ -356,6 +371,11 @@ def build_parser() -> argparse.ArgumentParser:
     report.add_argument("--json", action="store_true", help="emit the whole summary as one JSON object for a dashboard")
     report.add_argument(
         "--watch", action="store_true", help="keep re-reading the ledger and re-emit the summary as it grows"
+    )
+    report.add_argument(
+        "--html",
+        metavar="PATH",
+        help="write a standalone HTML report to this file instead of printing a summary",
     )
     report.add_argument(
         "--interval",

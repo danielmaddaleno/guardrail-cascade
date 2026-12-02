@@ -26,6 +26,7 @@ from guardrail_cascade.heuristics import (
 )
 from guardrail_cascade.ledger import CostModel, EvidenceLedger, LedgerSummary
 from guardrail_cascade.policy import DEFAULT_GUARDRAILS, GUARDRAIL_REGISTRY, PolicySpec, register_guardrail
+from guardrail_cascade.report_html import html_report
 from guardrail_cascade.providers import (
     BedrockProvider,
     ClaudeProvider,
@@ -69,6 +70,7 @@ __all__ = [
     "assess_controls",
     "lint_policy",
     "system_card",
+    "html_report",
 ]
 
 __version__ = "0.2.0"

@@ -99,6 +99,11 @@ $ guardrail-cascade report --json run.jsonl
 # report --watch keeps one process reading the ledger and reprints the summary
 # as new entries land, so a dashboard polls this instead of re-running the CLI.
 $ guardrail-cascade report --watch --interval 5 run.jsonl
+
+# report --html writes a standalone HTML page: the same summary plus a
+# cumulative cost-saved trend, with no external scripts or fonts, so a review
+# can open or attach the file offline.
+$ guardrail-cascade report --html report.html run.jsonl
 ```
 
 `--single` treats all of stdin as one prompt, and `--block-keyword WORD`
@@ -355,8 +360,8 @@ count.
 ## Roadmap
 
 See [docs/ROADMAP.md](docs/ROADMAP.md). Highlights: a signed or published ledger
-head hash, a ledger report renderer, and a learned tier 1.5 trained on tier-two
-labels plus shadow-sampled allows.
+head hash, and a learned tier 1.5 trained on tier-two labels plus shadow-sampled
+allows.
 
 ## License
 
