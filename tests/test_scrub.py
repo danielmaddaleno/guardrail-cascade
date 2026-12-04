@@ -34,6 +34,11 @@ def test_masks_github_fine_grained_pat():
     assert scrub_text("token " + token) == "token [SECRET]"
 
 
+def test_masks_slack_token():
+    token = "xoxb-123456789012-1234567890123-" + "a" * 24
+    assert scrub_text("webhook " + token) == "webhook [SECRET]"
+
+
 def test_leaves_a_lone_base64_blob_alone():
     # Forty base64 characters with no key name beside them are as likely to be a
     # hash or an id, and the log is more useful with them in it.

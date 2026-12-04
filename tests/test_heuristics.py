@@ -8,12 +8,14 @@ from guardrail_cascade.scrub import SECRET_SHAPES, scrub_text
 
 JWT = "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.dBjftJeZ4CVPmB92K27uhbUJU1p1r"
 AWS_SECRET = "aws_secret_access_key = wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY"
+SLACK_TOKEN = "xoxb-123456789012-1234567890123-" + "a" * 24
 
 # One sample per shape both the guard and the ledger scrubber know about.
 SECRET_SAMPLES = [
     "AKIAIOSFODNN7EXAMPLE",
     "ghp_" + "a" * 36,
     "github_pat_" + "b" * 22 + "_" + "c" * 59,
+    SLACK_TOKEN,
     "sk-proj-" + "a" * 24,
     "AIza" + "B" * 35,
     "sk_live_4eC39HqLyjWDarjt",
@@ -46,6 +48,11 @@ class TestSecretGuard:
         result = guard.check("token " + token)
         assert result.action is Action.BLOCK
         assert result.detail["kinds"] == ["github_fine_grained_pat"]
+
+    def test_blocks_slack_token(self, guard):
+        result = guard.check("the webhook uses " + SLACK_TOKEN)
+        assert result.action is Action.BLOCK
+        assert result.detail["kinds"] == ["slack_token"]
 
     def test_blocks_openai_api_key(self, guard):
         result = guard.check("sk-proj-" + "a" * 24)

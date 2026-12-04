@@ -11,11 +11,11 @@ right.
 
 What it catches is the list in ``_PATTERNS`` and nothing else: emails, phone
 numbers, SSNs, card numbers, and the credentials with a recognizable format
-(AWS access key ids and secret keys, GitHub tokens, Google and OpenAI API keys,
-Stripe live keys, JWTs, PEM private key headers). A credential format that is
-not listed, and PII that has no shape at all such as a person's name, are not
-masked. Read it as a net with a known mesh, not as a guarantee, and add the
-shapes your own traffic carries.
+(AWS access key ids and secret keys, GitHub tokens, Slack tokens, Google and
+OpenAI API keys, Stripe live keys, JWTs, PEM private key headers). A credential
+format that is not listed, and PII that has no shape at all such as a person's
+name, are not masked. Read it as a net with a known mesh, not as a guarantee,
+and add the shapes your own traffic carries.
 
 Scrubbing runs on every ledger write regardless of which guardrails are in the
 tier, so the log is masked even when no PII guardrail is configured. On PII it
@@ -58,6 +58,9 @@ SECRET_SHAPES: tuple[SecretShape, ...] = (
     # github_pat_ fine-grained tokens are GitHub's default now and carry a
     # different prefix, so the classic gh[oprsu]_ shape above does not see them.
     SecretShape("github_fine_grained_pat", re.compile(r"\bgithub_pat_[A-Za-z0-9_]{70,}\b")),
+    # Slack bot, user and workspace tokens. The xox[baprs]- prefix is fixed, so
+    # the shape stays high precision.
+    SecretShape("slack_token", re.compile(r"\bxox[baprs]-[A-Za-z0-9-]{10,}\b")),
     SecretShape("openai_api_key", re.compile(r"\bsk-(?:proj-)?[A-Za-z0-9_-]{20,}\b")),
     SecretShape("google_api_key", re.compile(r"\bAIza[0-9A-Za-z_-]{35}\b")),
     SecretShape("stripe_key", re.compile(r"\b(?:sk|rk)_live_[A-Za-z0-9]{16,}\b")),
