@@ -3,11 +3,15 @@
 Each entry is hash-chained to the one before it: ``entry_hash`` is the SHA-256
 of ``prev_hash`` concatenated with the canonical JSON of the entry fields. Any
 edit to a past field, or a removed line, breaks the chain and :meth:`verify`
-returns ``False``. That detects accidental or partial edits; it does not stop an
-attacker with full read and write access, who could rewrite an entry and
-recompute every later hash forward, since the chain has no external anchor yet
-(see the roadmap). Because the same entries also carry token counts, latency and
-cost, the ledger doubles as the observability and FinOps surface.
+returns ``False``. That alone detects accidental or partial edits but not an
+attacker with full read and write access, who can rewrite an entry and recompute
+every later hash forward so the chain still verifies. :meth:`checkpoint` is the
+external anchor against that: it signs the current head with an HMAC key kept
+off the ledger, and :meth:`verify_checkpoint` later confirms the ledger prefix
+still matches a checkpoint taken earlier. The rewrite changes the head, and the
+attacker cannot re-sign it without the key. Because the same entries also carry
+token counts, latency and cost, the ledger doubles as the observability and
+FinOps surface.
 
 Appends are serialized with a lock, so several threads of one service can write
 to the same ledger and still produce a chain that verifies.
@@ -22,17 +26,56 @@ name, still reach the log.
 from __future__ import annotations
 
 import hashlib
+import hmac
 import json
 import math
 import os
 import threading
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from datetime import datetime, timezone
 from typing import Callable
 
 from guardrail_cascade.scrub import scrub
 
 GENESIS_HASH = "0" * 64
+
+
+@dataclass(frozen=True)
+class LedgerCheckpoint:
+    """A signed attestation of the ledger head after ``entry_count`` entries.
+
+    The plain hash chain only catches an editor who cannot recompute the hashes
+    after the entry they touched. Someone with write access to the file can, so
+    the chain reverifies and the tampering is invisible to :meth:`verify`. A
+    checkpoint closes that gap: it signs the head hash with an HMAC key the
+    ledger writer does not hold, so it can be published out of their reach (a
+    printout, a commit in another repo, a write-once bucket) and checked back
+    later. A rewrite of any entry in the first ``entry_count`` entries moves the
+    head, and the head cannot be re-signed without the key.
+
+    It is a shared-secret MAC, not a public-key signature: whoever verifies needs
+    the same key, and the anchor is only as safe as the key is kept off the
+    ledger.
+    """
+
+    head_hash: str
+    entry_count: int
+    timestamp: str
+    signature: str
+
+    def as_json(self) -> str:
+        """Serialize to a one-line JSON string for publishing."""
+        return json.dumps(asdict(self), sort_keys=True, separators=(",", ":"))
+
+    @classmethod
+    def from_json(cls, data: str) -> "LedgerCheckpoint":
+        obj = json.loads(data)
+        return cls(
+            head_hash=obj["head_hash"],
+            entry_count=obj["entry_count"],
+            timestamp=obj["timestamp"],
+            signature=obj["signature"],
+        )
 
 
 def _read_entries(path: str) -> list[dict]:
@@ -222,6 +265,66 @@ class EvidenceLedger:
                 return False
             prev_hash = record["entry_hash"]
         return True
+
+    @property
+    def head_hash(self) -> str:
+        """The entry hash of the last entry, or the genesis hash when empty."""
+        with self._lock:
+            return str(self._entries[-1]["entry_hash"]) if self._entries else GENESIS_HASH
+
+    @staticmethod
+    def _checkpoint_payload(head_hash: str, entry_count: int, timestamp: str) -> bytes:
+        fields = {"head_hash": head_hash, "entry_count": entry_count, "timestamp": timestamp}
+        return EvidenceLedger._canonical(fields).encode("utf-8")
+
+    @staticmethod
+    def _sign(key: bytes, payload: bytes) -> str:
+        return hmac.new(key, payload, hashlib.sha256).hexdigest()
+
+    def checkpoint(self, key: bytes) -> LedgerCheckpoint:
+        """Sign the current head with ``key`` so it can be published as an anchor.
+
+        ``key`` is an HMAC secret that has to live off the ledger: an attacker
+        who can rewrite the file still cannot forge a checkpoint without it.
+        Publish the returned checkpoint somewhere outside their reach and pass it
+        back to :meth:`verify_checkpoint` later. The head and count are read
+        under the append lock, so a checkpoint taken while other threads write is
+        a consistent snapshot rather than a half-applied one.
+        """
+        if not key:
+            raise ValueError("a non-empty signing key is required")
+        with self._lock:
+            entry_count = len(self._entries)
+            head = str(self._entries[-1]["entry_hash"]) if self._entries else GENESIS_HASH
+            timestamp = self._now()
+        payload = self._checkpoint_payload(head, entry_count, timestamp)
+        return LedgerCheckpoint(head, entry_count, timestamp, self._sign(key, payload))
+
+    def verify_checkpoint(self, checkpoint: LedgerCheckpoint, key: bytes) -> bool:
+        """Check the ledger still matches a checkpoint signed earlier with ``key``.
+
+        Two things have to hold: the signature recomputes under ``key``, so the
+        checkpoint was not forged; and the ledger head after
+        ``checkpoint.entry_count`` entries is still ``checkpoint.head_hash``, so
+        no entry in that prefix was rewritten. Entries appended after the
+        checkpoint fall outside its scope and a later checkpoint anchors them.
+        Any mismatch, including a ledger shorter than the checkpoint claims,
+        returns False rather than raising. The signature is compared first and in
+        constant time, so a bad key never reaches the chain.
+        """
+        if not key:
+            raise ValueError("a non-empty signing key is required")
+        payload = self._checkpoint_payload(checkpoint.head_hash, checkpoint.entry_count, checkpoint.timestamp)
+        if not hmac.compare_digest(self._sign(key, payload), checkpoint.signature):
+            return False
+        with self._lock:
+            if checkpoint.entry_count < 0 or checkpoint.entry_count > len(self._entries):
+                return False
+            if checkpoint.entry_count == 0:
+                head = GENESIS_HASH
+            else:
+                head = str(self._entries[checkpoint.entry_count - 1]["entry_hash"])
+        return hmac.compare_digest(head, checkpoint.head_hash)
 
     def summary(self, shadow_window: int | None = None) -> LedgerSummary:
         """Aggregate the ledger. ``shadow_window`` bounds the recent agreement rate.

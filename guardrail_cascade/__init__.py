@@ -24,7 +24,7 @@ from guardrail_cascade.heuristics import (
     SecretGuard,
     ToxicityGuard,
 )
-from guardrail_cascade.ledger import CostModel, EvidenceLedger, LedgerSummary
+from guardrail_cascade.ledger import CostModel, EvidenceLedger, LedgerCheckpoint, LedgerSummary
 from guardrail_cascade.policy import DEFAULT_GUARDRAILS, GUARDRAIL_REGISTRY, PolicySpec, register_guardrail
 from guardrail_cascade.report_html import html_report
 from guardrail_cascade.providers import (
@@ -47,6 +47,7 @@ __all__ = [
     "EvidenceLedger",
     "CostModel",
     "LedgerSummary",
+    "LedgerCheckpoint",
     "Tier2Provider",
     "StubProvider",
     "ClaudeProvider",

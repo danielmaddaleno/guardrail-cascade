@@ -47,10 +47,13 @@ the order things get added.
 
 ## Later
 
-- **External anchor for the ledger.** Publish or sign the head hash (for example
-  a periodic signed checkpoint) so the chain resists an attacker with full write
-  access, not only accidental edits. Today the chain detects tampering only for
-  someone who cannot recompute every later hash forward.
+- **External anchor for the ledger.** The keyed checkpoint shipped:
+  `EvidenceLedger.checkpoint(key)` signs the head hash and entry count with an
+  HMAC key held off the ledger, and `verify_checkpoint` confirms a prefix is
+  intact, so a rewrite that recomputes every later hash forward no longer slips
+  past an anchor taken earlier. What remains is publishing it without a shared
+  secret: a periodic checkpoint countersigned with a public key, or posted to a
+  write-once store, so a verifier needs no key the ledger writer also holds.
 - **Finer crosswalk granularity.** The control catalog cites NIST AI RMF at the
   function level and ISO/IEC 42001 at the clause level on purpose (a wrong
   subcategory is worse than a coarse right one); deepen to subcategories and

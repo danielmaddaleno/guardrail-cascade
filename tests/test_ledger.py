@@ -5,7 +5,7 @@ import threading
 
 import pytest
 
-from guardrail_cascade.ledger import CostModel, EvidenceLedger, GENESIS_HASH
+from guardrail_cascade.ledger import CostModel, EvidenceLedger, GENESIS_HASH, LedgerCheckpoint
 
 
 @pytest.fixture
@@ -260,3 +260,114 @@ def test_concurrent_appends_keep_the_chain_verifiable(tmp_path):
     reloaded = EvidenceLedger.load(str(path))
     assert len(reloaded.entries) == 8 * per_thread
     assert reloaded.verify()
+
+
+KEY = b"off-ledger-anchor-secret"
+
+
+def _recompute_chain(ledger):
+    """Rebuild every prev_hash/entry_hash forward, the way an attacker with
+    write access to the file would after editing an entry, so plain verify()
+    accepts the rewritten ledger again."""
+    prev = GENESIS_HASH
+    for record in ledger._entries:
+        fields = {k: v for k, v in record.items() if k not in ("prev_hash", "entry_hash")}
+        record["prev_hash"] = prev
+        record["entry_hash"] = EvidenceLedger._hash(prev, fields)
+        prev = record["entry_hash"]
+
+
+def test_a_fresh_checkpoint_verifies(clock):
+    ledger = EvidenceLedger(now=clock)
+    ledger.append({"action": "ALLOW", "allowed": True})
+    ledger.append({"action": "BLOCK", "allowed": False})
+    checkpoint = ledger.checkpoint(KEY)
+    assert checkpoint.entry_count == 2
+    assert checkpoint.head_hash == ledger.head_hash
+    assert ledger.verify_checkpoint(checkpoint, KEY)
+
+
+def test_checkpoint_of_an_empty_ledger_anchors_the_genesis_head(clock):
+    ledger = EvidenceLedger(now=clock)
+    checkpoint = ledger.checkpoint(KEY)
+    assert checkpoint.entry_count == 0
+    assert checkpoint.head_hash == GENESIS_HASH
+    assert ledger.verify_checkpoint(checkpoint, KEY)
+
+
+def test_checkpoint_catches_a_rewrite_that_plain_verify_misses(clock):
+    # The scenario the hash chain alone cannot defend: an attacker with write
+    # access flips a past decision and recomputes every later hash, so verify()
+    # passes. The checkpoint was signed over the old head with a key the
+    # attacker does not have, so it still fails.
+    ledger = EvidenceLedger(now=clock)
+    ledger.append({"action": "BLOCK", "allowed": False})
+    ledger.append({"action": "ALLOW", "allowed": True})
+    checkpoint = ledger.checkpoint(KEY)
+
+    ledger._entries[0]["allowed"] = True
+    _recompute_chain(ledger)
+
+    assert ledger.verify()
+    assert not ledger.verify_checkpoint(checkpoint, KEY)
+
+
+def test_checkpoint_fails_under_the_wrong_key(clock):
+    ledger = EvidenceLedger(now=clock)
+    ledger.append({"action": "ALLOW", "allowed": True})
+    checkpoint = ledger.checkpoint(KEY)
+    assert not ledger.verify_checkpoint(checkpoint, b"not-the-key")
+
+
+def test_checkpoint_rejects_a_forged_head(clock):
+    ledger = EvidenceLedger(now=clock)
+    ledger.append({"action": "ALLOW", "allowed": True})
+    checkpoint = ledger.checkpoint(KEY)
+    forged = LedgerCheckpoint(
+        head_hash="f" * 64,
+        entry_count=checkpoint.entry_count,
+        timestamp=checkpoint.timestamp,
+        signature=checkpoint.signature,
+    )
+    assert not ledger.verify_checkpoint(forged, KEY)
+
+
+def test_checkpoint_detects_a_truncated_ledger(clock):
+    ledger = EvidenceLedger(now=clock)
+    ledger.append({"action": "ALLOW", "allowed": True})
+    ledger.append({"action": "BLOCK", "allowed": False})
+    ledger.append({"action": "ALLOW", "allowed": True})
+    checkpoint = ledger.checkpoint(KEY)
+    # Drop the last entry and relink, as a cover-up of the final decision would.
+    del ledger._entries[-1]
+    _recompute_chain(ledger)
+    assert not ledger.verify_checkpoint(checkpoint, KEY)
+
+
+def test_checkpoint_only_anchors_its_prefix(clock):
+    # Entries appended after the checkpoint are outside its scope, so appending
+    # more does not invalidate an earlier checkpoint.
+    ledger = EvidenceLedger(now=clock)
+    ledger.append({"action": "ALLOW", "allowed": True})
+    checkpoint = ledger.checkpoint(KEY)
+    ledger.append({"action": "BLOCK", "allowed": False})
+    assert ledger.verify_checkpoint(checkpoint, KEY)
+
+
+def test_checkpoint_survives_publishing_as_json(clock):
+    ledger = EvidenceLedger(now=clock)
+    ledger.append({"action": "ALLOW", "allowed": True})
+    ledger.append({"action": "REDACT", "allowed": True})
+    published = ledger.checkpoint(KEY).as_json()
+    restored = LedgerCheckpoint.from_json(published)
+    assert ledger.verify_checkpoint(restored, KEY)
+
+
+def test_checkpoint_requires_a_non_empty_key(clock):
+    ledger = EvidenceLedger(now=clock)
+    ledger.append({"action": "ALLOW", "allowed": True})
+    with pytest.raises(ValueError):
+        ledger.checkpoint(b"")
+    checkpoint = ledger.checkpoint(KEY)
+    with pytest.raises(ValueError):
+        ledger.verify_checkpoint(checkpoint, b"")

@@ -344,10 +344,23 @@ no labeled precision eval in the repo yet, so "high-precision" is a design goal,
 not a measured number.
 
 The ledger hash chain detects accidental or partial edits to the log: change one
-past field and `verify()` fails. It is not a defense against an attacker with
-full read and write access, who could rewrite an entry and recompute every later
-hash forward, because the chain has no external anchor (a published head hash or
-a signature). Adding one is on the roadmap.
+past field and `verify()` fails. The chain alone is not a defense against an
+attacker with full read and write access, who could rewrite an entry and
+recompute every later hash forward so the chain reverifies. The external anchor
+against that is a keyed checkpoint: `ledger.checkpoint(key)` signs the head hash
+and entry count with an HMAC key kept off the ledger, and
+`ledger.verify_checkpoint(cp, key)` later confirms the ledger prefix still
+matches it. The attacker can rewrite the file but cannot re-sign the moved head
+without the key, so publish the checkpoint out of their reach (another repo, a
+write-once store) and verify against it.
+
+```python
+cp = ledger.checkpoint(key)          # a LedgerCheckpoint, serializable with .as_json()
+ledger.verify_checkpoint(cp, key)    # True while the anchored prefix is intact
+```
+
+This is a shared-secret MAC, not a public-key signature, so whoever verifies
+needs the same key; a published, countersigned checkpoint is the next step.
 
 The default tier two is an offline stub for demos and tests. `ClaudeProvider`
 is the model-based one, and there is no labeled eval of its verdicts in the repo
