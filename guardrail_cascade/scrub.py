@@ -11,8 +11,9 @@ right.
 
 What it catches is the list in ``_PATTERNS`` and nothing else: emails, phone
 numbers, SSNs, card numbers, and the credentials with a recognizable format
-(AWS access key ids and secret keys, GitHub tokens, Slack tokens, Google and
-OpenAI API keys, Stripe live keys, JWTs, PEM private key headers). A credential
+(AWS access key ids and secret keys, GitHub tokens, Slack tokens, Google,
+OpenAI and Anthropic API keys, Stripe live keys, JWTs, PEM private key
+headers). A credential
 format that is not listed, and PII that has no shape at all such as a person's
 name, are not masked. Read it as a net with a known mesh, not as a guarantee,
 and add the shapes your own traffic carries.
@@ -61,7 +62,11 @@ SECRET_SHAPES: tuple[SecretShape, ...] = (
     # Slack bot, user and workspace tokens. The xox[baprs]- prefix is fixed, so
     # the shape stays high precision.
     SecretShape("slack_token", re.compile(r"\bxox[baprs]-[A-Za-z0-9-]{10,}\b")),
-    SecretShape("openai_api_key", re.compile(r"\bsk-(?:proj-)?[A-Za-z0-9_-]{20,}\b")),
+    # sk-ant- is Anthropic's prefix. The openai sk- shape below would otherwise
+    # match it and the ledger would name a leaked Anthropic key as openai; this
+    # repo's tier two is the Anthropic API, so that is the key most likely here.
+    SecretShape("anthropic_api_key", re.compile(r"\bsk-ant-[A-Za-z0-9_-]{20,}\b")),
+    SecretShape("openai_api_key", re.compile(r"\bsk-(?!ant-)(?:proj-)?[A-Za-z0-9_-]{20,}\b")),
     SecretShape("google_api_key", re.compile(r"\bAIza[0-9A-Za-z_-]{35}\b")),
     SecretShape("stripe_key", re.compile(r"\b(?:sk|rk)_live_[A-Za-z0-9]{16,}\b")),
     # Three base64url segments from the "eyJ" that every JWT header begins with,

@@ -29,6 +29,10 @@ def test_masks_jwt_stripe_and_aws_secret_key():
     assert masked == "aws_secret_access_key = [SECRET]"
 
 
+def test_masks_anthropic_api_key():
+    assert scrub_text("key sk-ant-api03-" + "a" * 24) == "key [SECRET]"
+
+
 def test_masks_github_fine_grained_pat():
     token = "github_pat_" + "b" * 22 + "_" + "c" * 59
     assert scrub_text("token " + token) == "token [SECRET]"

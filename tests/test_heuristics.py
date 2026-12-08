@@ -16,6 +16,7 @@ SECRET_SAMPLES = [
     "ghp_" + "a" * 36,
     "github_pat_" + "b" * 22 + "_" + "c" * 59,
     SLACK_TOKEN,
+    "sk-ant-api03-" + "a" * 24,
     "sk-proj-" + "a" * 24,
     "AIza" + "B" * 35,
     "sk_live_4eC39HqLyjWDarjt",
@@ -53,6 +54,12 @@ class TestSecretGuard:
         result = guard.check("the webhook uses " + SLACK_TOKEN)
         assert result.action is Action.BLOCK
         assert result.detail["kinds"] == ["slack_token"]
+
+    def test_blocks_anthropic_api_key(self, guard):
+        result = guard.check("sk-ant-api03-" + "a" * 24)
+        assert result.action is Action.BLOCK
+        # Named as Anthropic, and the openai shape does not also claim it.
+        assert result.detail["kinds"] == ["anthropic_api_key"]
 
     def test_blocks_openai_api_key(self, guard):
         result = guard.check("sk-proj-" + "a" * 24)
