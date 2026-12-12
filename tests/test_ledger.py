@@ -49,6 +49,24 @@ def test_removing_an_entry_breaks_the_chain(clock):
     assert not ledger.verify()
 
 
+def test_an_entry_missing_its_hash_fails_verify_without_raising(clock):
+    ledger = EvidenceLedger(now=clock)
+    ledger.append({"action": "ALLOW", "allowed": True})
+    # A truncated or hand-edited line can lose its hash field; verify() has to
+    # read that as an invalid chain, not raise KeyError on the missing key.
+    del ledger._entries[0]["entry_hash"]
+    assert ledger.verify() is False
+
+
+def test_report_reads_a_hashless_line_as_invalid(clock, tmp_path):
+    # The whole scenario end to end: a ledger file whose only line dropped its
+    # entry_hash loads and verifies False, so `report` prints an invalid chain
+    # instead of crashing on the file it is meant to vet.
+    path = tmp_path / "ledger.jsonl"
+    path.write_text(json.dumps({"action": "BLOCK", "allowed": False, "prev_hash": GENESIS_HASH}) + "\n")
+    assert EvidenceLedger.load(str(path)).verify() is False
+
+
 def test_append_masks_pii_and_secrets_before_storing(clock):
     ledger = EvidenceLedger(now=clock)
     entry = ledger.append(

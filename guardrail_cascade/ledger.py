@@ -258,12 +258,16 @@ class EvidenceLedger:
         """Return True if the whole chain recomputes and links correctly."""
         prev_hash = GENESIS_HASH
         for record in self._entries:
+            # A line that dropped its prev_hash or entry_hash is as broken as one
+            # whose hash went stale, so a truncated or hand-edited ledger fails
+            # here rather than raising KeyError at the integrity check.
+            stored_hash = record.get("entry_hash")
+            if record.get("prev_hash") != prev_hash or not isinstance(stored_hash, str):
+                return False
             fields = {k: v for k, v in record.items() if k not in ("prev_hash", "entry_hash")}
-            if record["prev_hash"] != prev_hash:
+            if stored_hash != self._hash(prev_hash, fields):
                 return False
-            if record["entry_hash"] != self._hash(prev_hash, fields):
-                return False
-            prev_hash = record["entry_hash"]
+            prev_hash = stored_hash
         return True
 
     @property
