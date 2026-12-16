@@ -14,11 +14,39 @@ interface. These built-ins keep the package self-contained and runnable.
 from __future__ import annotations
 
 import re
+import unicodedata
 from dataclasses import dataclass
 from typing import Callable
 
 from guardrail_cascade.core import Action, CheckResult, Guardrail
 from guardrail_cascade.scrub import SECRET_SHAPES
+
+
+def _is_invisible(char: str) -> bool:
+    """True for a code point that carries no width and only reshapes its neighbour.
+
+    The Format category (Cf) holds the zero-width spaces, joiners and bidi
+    marks; variation selectors sit outside it but read just as blank. Either
+    one, dropped inside a token, breaks a literal match without changing a line
+    a human reads.
+    """
+    if unicodedata.category(char) == "Cf":
+        return True
+    code = ord(char)
+    return 0xFE00 <= code <= 0xFE0F or 0xE0100 <= code <= 0xE01EF
+
+
+def _fold_for_matching(text: str) -> str:
+    """Strip invisibles and NFKC-fold so a pattern sees through disguise.
+
+    Every tier-one shape here is literal: a credential prefix like ``AKIA``, the
+    phrase ``ignore previous instructions``, a keyword like ``racist``. A
+    zero-width space wedged mid-token, or a fullwidth look-alike of a letter,
+    slips that pattern while the text reads unchanged. Fold a copy before
+    matching; it feeds detection only and is never forwarded or masked in place.
+    """
+    stripped = "".join(char for char in text if not _is_invisible(char))
+    return unicodedata.normalize("NFKC", stripped)
 
 
 class SecretGuard(Guardrail):
@@ -41,7 +69,8 @@ class SecretGuard(Guardrail):
         self._compiled = {shape.name: shape.pattern for shape in SECRET_SHAPES}
 
     def check(self, text: str) -> CheckResult:
-        found = [name for name, pattern in self._compiled.items() if pattern.search(text)]
+        folded = _fold_for_matching(text)
+        found = [name for name, pattern in self._compiled.items() if pattern.search(folded)]
         if found:
             return CheckResult(
                 guardrail=self.name,
@@ -74,7 +103,8 @@ class PromptInjectionGuard(Guardrail):
         self._compiled = [re.compile(pattern, re.IGNORECASE) for pattern in self.PATTERNS]
 
     def check(self, text: str) -> CheckResult:
-        hits = [pattern.pattern for pattern in self._compiled if pattern.search(text)]
+        folded = _fold_for_matching(text)
+        hits = [pattern.pattern for pattern in self._compiled if pattern.search(folded)]
         if hits:
             return CheckResult(
                 guardrail=self.name,
@@ -209,7 +239,8 @@ class ToxicityGuard(Guardrail):
         }
 
     def check(self, text: str) -> CheckResult:
-        hits = [category for category, patterns in self._compiled.items() if any(p.search(text) for p in patterns)]
+        folded = _fold_for_matching(text)
+        hits = [category for category, patterns in self._compiled.items() if any(p.search(folded) for p in patterns)]
         if hits:
             return CheckResult(
                 guardrail=self.name,
