@@ -18,6 +18,14 @@ format that is not listed, and PII that has no shape at all such as a person's
 name, are not masked. Read it as a net with a known mesh, not as a guarantee,
 and add the shapes your own traffic carries.
 
+Matching sees through the same disguise
+:class:`guardrail_cascade.heuristics.SecretGuard` folds away before it blocks:
+a zero-width space wedged into a credential, or a fullwidth look-alike of its
+prefix, slips a literal pattern. The guard already defends against that, but
+the scrubber is the last line once a value has reached a ledger field, so it
+would be the gap if it did not. Text that hides nothing is logged as written,
+so a legitimate non-ASCII message is not normalized just for passing through.
+
 Scrubbing runs on every ledger write regardless of which guardrails are in the
 tier, so the log is masked even when no PII guardrail is configured. On PII it
 is deliberately looser than :class:`guardrail_cascade.heuristics.PIIGuard`,
@@ -30,8 +38,38 @@ cannot drift apart.
 from __future__ import annotations
 
 import re
+import unicodedata
 from dataclasses import dataclass
 from typing import Any
+
+
+def _is_invisible(char: str) -> bool:
+    """True for a code point that carries no width and only reshapes its neighbour.
+
+    The Format category (Cf) holds the zero-width spaces, joiners and bidi
+    marks; variation selectors sit outside it but read just as blank. Either
+    one, dropped inside a token, breaks a literal match without changing a line
+    a human reads.
+    """
+    if unicodedata.category(char) == "Cf":
+        return True
+    code = ord(char)
+    return 0xFE00 <= code <= 0xFE0F or 0xE0100 <= code <= 0xE01EF
+
+
+def _fold_for_matching(text: str) -> str:
+    """Strip invisibles and NFKC-fold so a pattern sees through disguise.
+
+    Every tier-one shape is literal: a credential prefix like ``AKIA``, the
+    phrase ``ignore previous instructions``, a keyword like ``racist``. A
+    zero-width space wedged mid-token, or a fullwidth look-alike of a letter,
+    slips that pattern while the text reads unchanged. Shared by
+    :class:`guardrail_cascade.heuristics.SecretGuard`, which folds a detection
+    copy before it blocks, and by the ledger scrubber, which folds to decide
+    whether a shape is hiding behind the disguise.
+    """
+    stripped = "".join(char for char in text if not _is_invisible(char))
+    return unicodedata.normalize("NFKC", stripped)
 
 
 @dataclass(frozen=True)
@@ -91,11 +129,31 @@ _PATTERNS: list[tuple[re.Pattern[str], str]] = [
 ] + [(shape.pattern, shape.replacement) for shape in SECRET_SHAPES]
 
 
-def scrub_text(text: str) -> str:
-    """Mask PII and secret-shaped substrings in a single string."""
+def _apply_patterns(text: str) -> str:
     for pattern, replacement in _PATTERNS:
         text = pattern.sub(replacement, text)
     return text
+
+
+def scrub_text(text: str) -> str:
+    """Mask PII and secret-shaped substrings in a single string.
+
+    The shapes are matched as written first. Then that result is folded the way
+    SecretGuard folds before it blocks (invisibles stripped, NFKC normalized):
+    if a shape is still exposed once the disguise is resolved, a zero-width
+    space or a fullwidth look-alike was hiding it from the as-written pass, so
+    the folded, masked form is stored instead. A string that hides nothing
+    folds to the same text and is returned as written, so legitimate non-ASCII
+    content reaches the log unchanged rather than normalized.
+    """
+    masked = _apply_patterns(text)
+    folded = _fold_for_matching(masked)
+    if folded == masked:
+        return masked
+    folded_masked = _apply_patterns(folded)
+    if folded_masked != folded:
+        return folded_masked
+    return masked
 
 
 def scrub(value: Any) -> Any:

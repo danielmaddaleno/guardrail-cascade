@@ -14,39 +14,16 @@ interface. These built-ins keep the package self-contained and runnable.
 from __future__ import annotations
 
 import re
-import unicodedata
 from dataclasses import dataclass
 from typing import Callable
 
 from guardrail_cascade.core import Action, CheckResult, Guardrail
-from guardrail_cascade.scrub import SECRET_SHAPES
+from guardrail_cascade.scrub import SECRET_SHAPES, _fold_for_matching
 
-
-def _is_invisible(char: str) -> bool:
-    """True for a code point that carries no width and only reshapes its neighbour.
-
-    The Format category (Cf) holds the zero-width spaces, joiners and bidi
-    marks; variation selectors sit outside it but read just as blank. Either
-    one, dropped inside a token, breaks a literal match without changing a line
-    a human reads.
-    """
-    if unicodedata.category(char) == "Cf":
-        return True
-    code = ord(char)
-    return 0xFE00 <= code <= 0xFE0F or 0xE0100 <= code <= 0xE01EF
-
-
-def _fold_for_matching(text: str) -> str:
-    """Strip invisibles and NFKC-fold so a pattern sees through disguise.
-
-    Every tier-one shape here is literal: a credential prefix like ``AKIA``, the
-    phrase ``ignore previous instructions``, a keyword like ``racist``. A
-    zero-width space wedged mid-token, or a fullwidth look-alike of a letter,
-    slips that pattern while the text reads unchanged. Fold a copy before
-    matching; it feeds detection only and is never forwarded or masked in place.
-    """
-    stripped = "".join(char for char in text if not _is_invisible(char))
-    return unicodedata.normalize("NFKC", stripped)
+# _fold_for_matching strips invisibles and NFKC-folds a detection copy so a
+# literal pattern sees through a disguise; it feeds detection only and is never
+# forwarded or masked in place. It lives in scrub so the ledger scrubber, the
+# last line once a value reaches a field, folds the same way this guard does.
 
 
 class SecretGuard(Guardrail):

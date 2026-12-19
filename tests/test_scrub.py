@@ -84,3 +84,35 @@ def test_scrub_walks_tuples_and_keeps_the_type():
 def test_scrub_leaves_non_strings_intact():
     value = {"count": 3, "rate": 0.5, "ok": True, "missing": None}
     assert scrub(value) == value
+
+
+def test_masks_a_secret_hidden_by_a_zero_width_space():
+    # A zero-width space wedged into the key breaks the literal pattern, the
+    # same evasion SecretGuard folds away before it blocks. The scrubber is the
+    # last line once a value has reached a ledger field, so it has to fold too.
+    assert scrub_text("key AKIA\u200bIOSFODNN7EXAMPLE") == "key [SECRET]"
+
+
+def test_masks_a_secret_hidden_by_a_fullwidth_prefix():
+    # Fullwidth AKIA folds back to ASCII under NFKC before matching.
+    assert scrub_text("key \uff21\uff2b\uff29\uff21IOSFODNN7EXAMPLE") == "key [SECRET]"
+
+
+def test_masks_an_aws_secret_key_hidden_by_a_zero_width_space():
+    # The 40-char value carries no prefix of its own, so a zero-width space in
+    # it drops it past the as-written pass; folding restores the run, and the
+    # introducing name is kept just as it is on the clean value.
+    masked = scrub_text("aws_secret_access_key = wJalrXUtnFEMI/K7MDENG\u200b/bPxRfiCYEXAMPLEKEY")
+    assert masked == "aws_secret_access_key = [SECRET]"
+
+
+def test_non_ascii_text_without_a_secret_is_logged_as_written():
+    # Folding is only a lens for detection. A message that hides no shape is
+    # stored verbatim, not normalized to ASCII, so the log keeps what was seen.
+    text = "the quarterly report is ready \uff01"
+    assert scrub_text(text) == text
+
+
+def test_an_invisible_character_in_clean_text_is_kept():
+    text = "the\u200b quarterly report is ready"
+    assert scrub_text(text) == text
