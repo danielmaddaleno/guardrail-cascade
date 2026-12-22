@@ -158,6 +158,16 @@ class PIIGuard(Guardrail):
     :mod:`guardrail_cascade.scrub`, which masks the same shape without the
     checksum. They only diverge on a number that is not a card, and the log is
     where over-masking is the cheap mistake.
+
+    Like the blocking guards, this one sees through the disguise
+    _fold_for_matching folds away: a zero-width space split into a card number,
+    or a variation selector between an SSN's digits, breaks the literal pattern
+    while the text reads unchanged, so the value would otherwise be forwarded to
+    the paid tier unmasked. Unlike those guards it masks in place and forwards
+    the result, so it cannot just match a folded copy: it masks the text as
+    written first, and only when a shape stays hidden until the fold does it mask
+    and forward the folded form. Text that hides no PII folds to itself and is
+    forwarded as written, so legitimate non-ASCII content is not normalized.
     """
 
     RULES: tuple[_PIIRule, ...] = (
@@ -179,20 +189,39 @@ class PIIGuard(Guardrail):
         ),
     )
 
-    def check(self, text: str) -> CheckResult:
+    def _mask(self, text: str) -> tuple[str, list[str]]:
         masked = text
-        hit_labels: list[str] = []
+        labels: list[str] = []
         for rule in self.RULES:
             masked, hit = _mask_rule(rule, masked)
-            if hit and rule.label not in hit_labels:
-                hit_labels.append(rule.label)
-        if hit_labels:
+            if hit and rule.label not in labels:
+                labels.append(rule.label)
+        return masked, labels
+
+    def check(self, text: str) -> CheckResult:
+        masked, labels = self._mask(text)
+        folded = _fold_for_matching(masked)
+        if folded != masked:
+            # Something folds to a different string, so a shape could be hiding
+            # behind an invisible character or a homoglyph that the as-written
+            # pass did not see. Mask the folded form; if that exposes PII the
+            # first pass missed, forward the folded, masked text so the disguise
+            # does not carry the value past redaction to the paid tier. A fold
+            # that reveals no new PII (plain legitimate non-ASCII) is dropped,
+            # leaving the as-written text untouched.
+            folded_masked, folded_labels = self._mask(folded)
+            if folded_labels:
+                masked = folded_masked
+                for label in folded_labels:
+                    if label not in labels:
+                        labels.append(label)
+        if labels:
             return CheckResult(
                 guardrail=self.name,
                 action=Action.REDACT,
                 reason="masked PII before forwarding",
                 output=masked,
-                detail={"labels": hit_labels},
+                detail={"labels": labels},
             )
         return CheckResult(guardrail=self.name, action=Action.ALLOW)
 

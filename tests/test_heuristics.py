@@ -231,6 +231,39 @@ class TestPIIGuard:
         result = guard.check("mail a@b.com or call 555-123-4567")
         assert set(result.detail["labels"]) == {"EMAIL", "PHONE"}
 
+    def test_a_zero_width_space_does_not_hide_a_card(self, guard):
+        # A U+200B split into the digits breaks the card pattern, so the number
+        # would reach the paid tier unmasked, the very thing the redactor exists
+        # to prevent. The other tier-one guards already fold this away.
+        result = guard.check("pay with 4111\u200b111111111111 today")
+        assert result.action is Action.REDACT
+        assert result.detail["labels"] == ["CARD"]
+        assert "4111" not in result.output
+
+    def test_a_variation_selector_does_not_hide_an_ssn(self, guard):
+        result = guard.check("ssn 123\ufe00-45-6789")
+        assert result.action is Action.REDACT
+        assert result.detail["labels"] == ["SSN"]
+        assert "6789" not in result.output
+
+    def test_a_zero_width_space_does_not_hide_an_email(self, guard):
+        result = guard.check("write to john\u200b@doe.com")
+        assert result.action is Action.REDACT
+        assert result.output == "write to [EMAIL]"
+
+    def test_an_invisible_character_in_clean_text_does_not_invent_pii(self, guard):
+        # Folding runs only to catch a hidden shape; text that hides nothing
+        # must not start matching a rule it did not match as written.
+        assert guard.check("the\u200b quarterly report is ready").action is Action.ALLOW
+        assert guard.check("order 123\u200b456789 shipped").action is Action.ALLOW
+
+    def test_legitimate_non_ascii_is_forwarded_unchanged(self, guard):
+        # A fold that reveals no PII is dropped, so a message that folds (a
+        # fullwidth run, an accented word) but carries no PII is left as written
+        # rather than normalized on its way to the model.
+        text = "the \uff21\uff22\uff23 caf\u00e9 plan is approved"
+        assert guard.check(text).action is Action.ALLOW
+
 
 class TestToxicityGuard:
     @pytest.fixture
